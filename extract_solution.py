@@ -7,7 +7,6 @@ import subprocess
 def push_to_github():
     print("\n========== GITHUB SYNC ==========")
 
-    # Add all changed files
     print("📦 Adding files...")
 
     subprocess.run(
@@ -15,7 +14,6 @@ def push_to_github():
         check=True
     )
 
-    # Create commit
     print("📝 Creating commit...")
 
     commit = subprocess.run(
@@ -30,7 +28,6 @@ def push_to_github():
     if commit.stderr:
         print(commit.stderr)
 
-    # Check whether commit was successful
     if commit.returncode != 0:
 
         if "nothing to commit" in commit.stdout:
@@ -40,7 +37,6 @@ def push_to_github():
         print("❌ Git commit failed.")
         return
 
-    # Push to GitHub
     print("🚀 Pushing to GitHub...")
 
     push = subprocess.run(
@@ -62,6 +58,26 @@ def push_to_github():
         print("❌ GitHub push failed.")
 
 
+def make_filename(problem_name):
+
+    # Remove special characters
+    problem_name = re.sub(
+        r"[^a-zA-Z0-9\s]",
+        "",
+        problem_name
+    )
+
+    # Convert words into PascalCase
+    words = problem_name.split()
+
+    filename = "".join(
+        word.capitalize()
+        for word in words
+    )
+
+    return filename + ".java"
+
+
 def extract_solution():
 
     with sync_playwright() as p:
@@ -74,82 +90,142 @@ def extract_solution():
 
         context = browser.contexts[0]
 
-        submission_page = None
+        # Create a new page
+        page = context.new_page()
 
-        # Find the LeetCode submission page
-        for page in context.pages:
+        print("Opening LeetCode profile...")
 
-            if "/submissions/detail/" in page.url:
+        page.goto(
+            "https://leetcode.com/u/Kanchana25/",
+            wait_until="domcontentloaded"
+        )
 
-                submission_page = page
-                break
+        page.wait_for_timeout(3000)
 
-        # If submission page was not found
-        if submission_page is None:
+        print("Profile loaded.")
 
-            print("❌ Submission page not found.")
+        # Find Recent AC submission links
+        submission_links = page.locator(
+            'a[href*="/submissions/detail/"]'
+        )
 
+        count = submission_links.count()
+
+        print(f"Found {count} recent submission links.")
+
+        if count == 0:
+
+            print("❌ No submission links found.")
+
+            page.close()
             browser.close()
 
             return
 
-        print("✅ Submission page found")
+        # First submission should be the latest Recent AC
+        latest_submission = submission_links.nth(0)
 
-        print("URL:", submission_page.url)
+        problem_name = latest_submission.inner_text().strip()
 
-        # Give the page time to load
-        submission_page.wait_for_timeout(2000)
+        submission_url = latest_submission.get_attribute("href")
 
-        # Get all visible text from the submission page
-        text = submission_page.locator("body").inner_text()
+        print("\n========== LATEST SUBMISSION ==========")
 
-        # Find the Java code section
+        print("Problem:", problem_name)
+
+        print(
+            "URL:",
+            "https://leetcode.com" + submission_url
+        )
+
+        # Open submission
+        submission_page = context.new_page()
+
+        submission_page.goto(
+            "https://leetcode.com" + submission_url,
+            wait_until="domcontentloaded"
+        )
+
+        submission_page.wait_for_timeout(3000)
+
+        print("\n✅ Submission page opened.")
+
+        # Get visible text
+        text = submission_page.locator(
+            "body"
+        ).inner_text()
+
+        # Check Java
         marker = "Code\nJava\n"
 
         if marker not in text:
 
             print("❌ Java code section not found.")
 
+            submission_page.close()
+            page.close()
             browser.close()
 
             return
 
-        # Extract everything after the Java marker
-        code = text.split(marker, 1)[1]
+        # Extract code
+        code = text.split(
+            marker,
+            1
+        )[1]
 
-        # Stop before "View more"
+        # Stop at View more
         if "View more" in code:
 
-            code = code.split("View more", 1)[0]
+            code = code.split(
+                "View more",
+                1
+            )[0]
 
-        # Remove line numbers from beginning of lines
+        # Remove line numbers
         lines = code.splitlines()
 
         cleaned_lines = []
 
         for line in lines:
 
-            line = re.sub(r"^\d+", "", line)
+            line = re.sub(
+                r"^\d+",
+                "",
+                line
+            )
 
             cleaned_lines.append(line)
 
-        # Reconstruct the Java code
-        code = "\n".join(cleaned_lines).strip()
+        code = "\n".join(
+            cleaned_lines
+        ).strip()
 
-        # Create solutions directory if it doesn't exist
+        # Create solutions directory
         solution_dir = Path("solutions")
 
-        solution_dir.mkdir(exist_ok=True)
+        solution_dir.mkdir(
+            exist_ok=True
+        )
 
-        # Save the Java solution
-        output_file = solution_dir / "HeightChecker.java"
+        # Automatically create filename
+        filename = make_filename(
+            problem_name
+        )
 
+        output_file = (
+            solution_dir / filename
+        )
+
+        # Save solution
         output_file.write_text(
             code,
             encoding="utf-8"
         )
 
         print("\n✅ Java solution extracted!")
+
+        print("Problem:", problem_name)
 
         print("Saved to:")
 
@@ -161,10 +237,11 @@ def extract_solution():
 
         print("========== END CODE ==========")
 
-        # Close browser connection
+        submission_page.close()
+        page.close()
         browser.close()
 
-        # Automatically push the solution to GitHub
+        # Push to GitHub
         push_to_github()
 
 
