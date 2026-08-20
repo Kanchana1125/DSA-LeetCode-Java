@@ -125,8 +125,7 @@ def extract_solution():
         # First submission should be the latest Recent AC
         latest_submission = submission_links.nth(0)
 
-        problem_name = latest_submission.inner_text().strip()
-
+        problem_name = latest_submission.inner_text().splitlines()[0].strip()
         submission_url = latest_submission.get_attribute("href")
 
         print("\n========== LATEST SUBMISSION ==========")
