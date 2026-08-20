@@ -2,6 +2,7 @@ from playwright.sync_api import sync_playwright
 import re
 from pathlib import Path
 import subprocess
+import time
 
 
 # ============================================================
@@ -33,7 +34,6 @@ def push_to_github():
     if commit.stderr:
         print(commit.stderr)
 
-    # Check whether commit was successful
     if commit.returncode != 0:
 
         if "nothing to commit" in commit.stdout:
@@ -43,7 +43,6 @@ def push_to_github():
         print("❌ Git commit failed.")
         return
 
-    # Push to GitHub
     print("🚀 Pushing to GitHub...")
 
     push = subprocess.run(
@@ -95,23 +94,226 @@ def save_last_submission(submission_id):
 
 def make_filename(problem_name):
 
-    # Remove special characters
     problem_name = re.sub(
         r"[^a-zA-Z0-9\s]",
         "",
         problem_name
     )
 
-    # Split into words
     words = problem_name.split()
 
-    # Convert to PascalCase
     filename = "".join(
         word.capitalize()
         for word in words
     )
 
     return filename + ".java"
+
+
+# ============================================================
+# FIND LATEST SUBMISSION
+# ============================================================
+
+def find_latest_submission(page):
+
+    print("\nSearching for Recent AC submissions...")
+
+    selector = 'a[href*="/submissions/detail/"]'
+
+    for attempt in range(1, 6):
+
+        print(
+            f"Attempt {attempt}/5..."
+        )
+
+        try:
+
+            page.wait_for_selector(
+                selector,
+                state="visible",
+                timeout=5000
+            )
+
+            links = page.locator(
+                selector
+            )
+
+            count = links.count()
+
+            if count > 0:
+
+                print(
+                    f"Found {count} recent submission links."
+                )
+
+                return links.nth(0)
+
+        except Exception:
+
+            print(
+                "Recent AC links not ready yet."
+            )
+
+        time.sleep(2)
+
+    return None
+
+
+# ============================================================
+# GET SUBMISSION PAGE TEXT
+# ============================================================
+
+def get_submission_text(page):
+
+    print(
+        "\nWaiting for submission code to load..."
+    )
+
+    for attempt in range(1, 6):
+
+        print(
+            f"Code loading attempt {attempt}/5..."
+        )
+
+        try:
+
+            text = page.locator(
+                "body"
+            ).inner_text()
+
+            # Check whether the page contains
+            # Java-related content.
+
+            if "Java" in text:
+
+                print(
+                    "✅ Java content detected on page."
+                )
+
+                return text
+
+        except Exception as e:
+
+            print(
+                "Waiting for page text..."
+            )
+
+        time.sleep(2)
+
+    return None
+
+
+# ============================================================
+# EXTRACT JAVA CODE
+# ============================================================
+
+def extract_java_code(text):
+
+    if not text:
+        return None
+
+    # --------------------------------------------------------
+    # Possible formats used by LeetCode
+    # --------------------------------------------------------
+
+    markers = [
+        "Code\nJava\n",
+        "Code\nJava",
+        "Java\n"
+    ]
+
+    code = None
+
+    for marker in markers:
+
+        if marker in text:
+
+            print(
+                f"✅ Found code marker: {repr(marker)}"
+            )
+
+            code = text.split(
+                marker,
+                1
+            )[1]
+
+            break
+
+    if code is None:
+
+        return None
+
+    # --------------------------------------------------------
+    # Remove content after View more
+    # --------------------------------------------------------
+
+    if "View more" in code:
+
+        code = code.split(
+            "View more",
+            1
+        )[0]
+
+    # --------------------------------------------------------
+    # Sometimes LeetCode places extra page text
+    # before the actual class.
+    #
+    # Start from the first Java class/interface/import.
+    # --------------------------------------------------------
+
+    possible_starts = [
+        "import ",
+        "class Solution",
+        "public class",
+        "class Main"
+    ]
+
+    start_position = None
+
+    for start in possible_starts:
+
+        position = code.find(start)
+
+        if position != -1:
+
+            if (
+                start_position is None
+                or position < start_position
+            ):
+
+                start_position = position
+
+    if start_position is not None:
+
+        code = code[start_position:]
+
+    # --------------------------------------------------------
+    # Remove line numbers
+    # --------------------------------------------------------
+
+    lines = code.splitlines()
+
+    cleaned_lines = []
+
+    for line in lines:
+
+        line = re.sub(
+            r"^\s*\d+\s?",
+            "",
+            line
+        )
+
+        cleaned_lines.append(line)
+
+    code = "\n".join(
+        cleaned_lines
+    ).strip()
+
+    if not code:
+
+        return None
+
+    return code
 
 
 # ============================================================
@@ -122,7 +324,9 @@ def extract_solution():
 
     with sync_playwright() as p:
 
-        print("Connecting to automation Chrome...")
+        print(
+            "Connecting to automation Chrome..."
+        )
 
         browser = p.chromium.connect_over_cdp(
             "http://127.0.0.1:9222"
@@ -131,39 +335,41 @@ def extract_solution():
         context = browser.contexts[0]
 
         # ----------------------------------------------------
-        # OPEN LEETCODE PROFILE
+        # OPEN PROFILE
         # ----------------------------------------------------
 
         page = context.new_page()
 
-        print("Opening LeetCode profile...")
+        print(
+            "Opening LeetCode profile..."
+        )
 
         page.goto(
             "https://leetcode.com/u/Kanchana25/",
             wait_until="domcontentloaded"
         )
 
-        page.wait_for_timeout(3000)
-
-        print("Profile loaded.")
-
-        # ----------------------------------------------------
-        # FIND RECENT ACCEPTED SUBMISSIONS
-        # ----------------------------------------------------
-
-        submission_links = page.locator(
-            'a[href*="/submissions/detail/"]'
+        page.wait_for_timeout(
+            3000
         )
-
-        count = submission_links.count()
 
         print(
-            f"Found {count} recent submission links."
+            "Profile loaded."
         )
 
-        if count == 0:
+        # ----------------------------------------------------
+        # FIND LATEST SUBMISSION
+        # ----------------------------------------------------
 
-            print("❌ No submission links found.")
+        latest_submission = find_latest_submission(
+            page
+        )
+
+        if latest_submission is None:
+
+            print(
+                "\n❌ No recent submission links found."
+            )
 
             page.close()
             browser.close()
@@ -171,31 +377,43 @@ def extract_solution():
             return
 
         # ----------------------------------------------------
-        # GET LATEST SUBMISSION
+        # GET PROBLEM NAME
         # ----------------------------------------------------
 
-        latest_submission = submission_links.nth(0)
-
-        # LeetCode gives text like:
-        #
-        # Height Checker
-        # 2 days ago
-        #
-        # We only want the first line.
-
-        problem_name = (
+        problem_text = (
             latest_submission
             .inner_text()
-            .splitlines()[0]
             .strip()
         )
+
+        lines = problem_text.splitlines()
+
+        problem_name = lines[0].strip()
+
+        # ----------------------------------------------------
+        # GET SUBMISSION URL
+        # ----------------------------------------------------
 
         submission_url = (
             latest_submission
             .get_attribute("href")
         )
 
-        # Extract submission ID
+        if not submission_url:
+
+            print(
+                "❌ Could not get submission URL."
+            )
+
+            page.close()
+            browser.close()
+
+            return
+
+        # ----------------------------------------------------
+        # GET SUBMISSION ID
+        # ----------------------------------------------------
+
         submission_id = (
             submission_url
             .rstrip("/")
@@ -257,7 +475,7 @@ def extract_solution():
         )
 
         # ----------------------------------------------------
-        # OPEN SUBMISSION PAGE
+        # OPEN SUBMISSION
         # ----------------------------------------------------
 
         submission_page = context.new_page()
@@ -271,7 +489,10 @@ def extract_solution():
             wait_until="domcontentloaded"
         )
 
-        submission_page.wait_for_timeout(3000)
+        # Give LeetCode extra time
+        submission_page.wait_for_timeout(
+            5000
+        )
 
         print(
             "✅ Submission page opened."
@@ -281,20 +502,18 @@ def extract_solution():
         # GET PAGE TEXT
         # ----------------------------------------------------
 
-        text = submission_page.locator(
-            "body"
-        ).inner_text()
+        text = get_submission_text(
+            submission_page
+        )
 
-        # ----------------------------------------------------
-        # CHECK FOR JAVA
-        # ----------------------------------------------------
-
-        marker = "Code\nJava\n"
-
-        if marker not in text:
+        if text is None:
 
             print(
-                "❌ Java code section not found."
+                "\n❌ Java content did not load."
+            )
+
+            print(
+                "The submission page may need more time."
             )
 
             submission_page.close()
@@ -304,43 +523,36 @@ def extract_solution():
             return
 
         # ----------------------------------------------------
-        # EXTRACT JAVA CODE
+        # EXTRACT JAVA
         # ----------------------------------------------------
 
-        code = text.split(
-            marker,
-            1
-        )[1]
+        code = extract_java_code(
+            text
+        )
 
-        # Stop before "View more"
-        if "View more" in code:
+        if code is None:
 
-            code = code.split(
-                "View more",
-                1
-            )[0]
-
-        # ----------------------------------------------------
-        # REMOVE LINE NUMBERS
-        # ----------------------------------------------------
-
-        lines = code.splitlines()
-
-        cleaned_lines = []
-
-        for line in lines:
-
-            line = re.sub(
-                r"^\d+",
-                "",
-                line
+            print(
+                "\n❌ Java code section not found."
             )
 
-            cleaned_lines.append(line)
+            print(
+                "\n========== DEBUG: PAGE TEXT =========="
+            )
 
-        code = "\n".join(
-            cleaned_lines
-        ).strip()
+            print(
+                text[:5000]
+            )
+
+            print(
+                "========== END DEBUG =========="
+            )
+
+            submission_page.close()
+            page.close()
+            browser.close()
+
+            return
 
         # ----------------------------------------------------
         # CREATE SOLUTIONS DIRECTORY
@@ -355,7 +567,7 @@ def extract_solution():
         )
 
         # ----------------------------------------------------
-        # CREATE AUTOMATIC JAVA FILENAME
+        # CREATE FILE NAME
         # ----------------------------------------------------
 
         filename = make_filename(
@@ -367,7 +579,7 @@ def extract_solution():
         )
 
         # ----------------------------------------------------
-        # SAVE JAVA SOLUTION
+        # SAVE CODE
         # ----------------------------------------------------
 
         output_file.write_text(
@@ -407,7 +619,7 @@ def extract_solution():
         )
 
         # ----------------------------------------------------
-        # MARK SUBMISSION AS SYNCED
+        # MARK AS SYNCED
         # ----------------------------------------------------
 
         save_last_submission(
@@ -420,7 +632,7 @@ def extract_solution():
         )
 
         # ----------------------------------------------------
-        # CLOSE BROWSER CONNECTION
+        # CLOSE PAGES
         # ----------------------------------------------------
 
         submission_page.close()
@@ -428,14 +640,14 @@ def extract_solution():
         browser.close()
 
         # ----------------------------------------------------
-        # PUSH TO GITHUB
+        # GITHUB
         # ----------------------------------------------------
 
         push_to_github()
 
 
 # ============================================================
-# PROGRAM START
+# START
 # ============================================================
 
 if __name__ == "__main__":
