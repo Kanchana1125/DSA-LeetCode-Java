@@ -4,7 +4,12 @@ from pathlib import Path
 import subprocess
 
 
+# ============================================================
+# GITHUB SYNC
+# ============================================================
+
 def push_to_github():
+
     print("\n========== GITHUB SYNC ==========")
 
     print("📦 Adding files...")
@@ -28,6 +33,7 @@ def push_to_github():
     if commit.stderr:
         print(commit.stderr)
 
+    # Check whether commit was successful
     if commit.returncode != 0:
 
         if "nothing to commit" in commit.stdout:
@@ -37,6 +43,7 @@ def push_to_github():
         print("❌ Git commit failed.")
         return
 
+    # Push to GitHub
     print("🚀 Pushing to GitHub...")
 
     push = subprocess.run(
@@ -58,6 +65,34 @@ def push_to_github():
         print("❌ GitHub push failed.")
 
 
+# ============================================================
+# SUBMISSION TRACKING
+# ============================================================
+
+def get_last_submission():
+
+    file = Path("last_submission.txt")
+
+    if not file.exists():
+        return None
+
+    return file.read_text(
+        encoding="utf-8"
+    ).strip()
+
+
+def save_last_submission(submission_id):
+
+    Path("last_submission.txt").write_text(
+        submission_id,
+        encoding="utf-8"
+    )
+
+
+# ============================================================
+# CREATE JAVA FILENAME
+# ============================================================
+
 def make_filename(problem_name):
 
     # Remove special characters
@@ -67,9 +102,10 @@ def make_filename(problem_name):
         problem_name
     )
 
-    # Convert words into PascalCase
+    # Split into words
     words = problem_name.split()
 
+    # Convert to PascalCase
     filename = "".join(
         word.capitalize()
         for word in words
@@ -77,6 +113,10 @@ def make_filename(problem_name):
 
     return filename + ".java"
 
+
+# ============================================================
+# MAIN EXTRACTION
+# ============================================================
 
 def extract_solution():
 
@@ -90,7 +130,10 @@ def extract_solution():
 
         context = browser.contexts[0]
 
-        # Create a new page
+        # ----------------------------------------------------
+        # OPEN LEETCODE PROFILE
+        # ----------------------------------------------------
+
         page = context.new_page()
 
         print("Opening LeetCode profile...")
@@ -104,14 +147,19 @@ def extract_solution():
 
         print("Profile loaded.")
 
-        # Find Recent AC submission links
+        # ----------------------------------------------------
+        # FIND RECENT ACCEPTED SUBMISSIONS
+        # ----------------------------------------------------
+
         submission_links = page.locator(
             'a[href*="/submissions/detail/"]'
         )
 
         count = submission_links.count()
 
-        print(f"Found {count} recent submission links.")
+        print(
+            f"Found {count} recent submission links."
+        )
 
         if count == 0:
 
@@ -122,44 +170,132 @@ def extract_solution():
 
             return
 
-        # First submission should be the latest Recent AC
+        # ----------------------------------------------------
+        # GET LATEST SUBMISSION
+        # ----------------------------------------------------
+
         latest_submission = submission_links.nth(0)
 
-        problem_name = latest_submission.inner_text().splitlines()[0].strip()
-        submission_url = latest_submission.get_attribute("href")
+        # LeetCode gives text like:
+        #
+        # Height Checker
+        # 2 days ago
+        #
+        # We only want the first line.
 
-        print("\n========== LATEST SUBMISSION ==========")
+        problem_name = (
+            latest_submission
+            .inner_text()
+            .splitlines()[0]
+            .strip()
+        )
 
-        print("Problem:", problem_name)
+        submission_url = (
+            latest_submission
+            .get_attribute("href")
+        )
+
+        # Extract submission ID
+        submission_id = (
+            submission_url
+            .rstrip("/")
+            .split("/")[-1]
+        )
+
+        full_submission_url = (
+            "https://leetcode.com"
+            + submission_url
+        )
+
+        print(
+            "\n========== LATEST SUBMISSION =========="
+        )
+
+        print(
+            "Problem:",
+            problem_name
+        )
+
+        print(
+            "Submission ID:",
+            submission_id
+        )
 
         print(
             "URL:",
-            "https://leetcode.com" + submission_url
+            full_submission_url
         )
 
-        # Open submission
+        # ----------------------------------------------------
+        # DUPLICATE CHECK
+        # ----------------------------------------------------
+
+        last_submission = get_last_submission()
+
+        if last_submission == submission_id:
+
+            print(
+                "\nℹ️ This submission is already synced."
+            )
+
+            print(
+                "Submission ID:",
+                submission_id
+            )
+
+            print(
+                "Nothing to do."
+            )
+
+            page.close()
+            browser.close()
+
+            return
+
+        print(
+            "\n🆕 New submission detected!"
+        )
+
+        # ----------------------------------------------------
+        # OPEN SUBMISSION PAGE
+        # ----------------------------------------------------
+
         submission_page = context.new_page()
 
+        print(
+            "\nOpening submission page..."
+        )
+
         submission_page.goto(
-            "https://leetcode.com" + submission_url,
+            full_submission_url,
             wait_until="domcontentloaded"
         )
 
         submission_page.wait_for_timeout(3000)
 
-        print("\n✅ Submission page opened.")
+        print(
+            "✅ Submission page opened."
+        )
 
-        # Get visible text
+        # ----------------------------------------------------
+        # GET PAGE TEXT
+        # ----------------------------------------------------
+
         text = submission_page.locator(
             "body"
         ).inner_text()
 
-        # Check Java
+        # ----------------------------------------------------
+        # CHECK FOR JAVA
+        # ----------------------------------------------------
+
         marker = "Code\nJava\n"
 
         if marker not in text:
 
-            print("❌ Java code section not found.")
+            print(
+                "❌ Java code section not found."
+            )
 
             submission_page.close()
             page.close()
@@ -167,13 +303,16 @@ def extract_solution():
 
             return
 
-        # Extract code
+        # ----------------------------------------------------
+        # EXTRACT JAVA CODE
+        # ----------------------------------------------------
+
         code = text.split(
             marker,
             1
         )[1]
 
-        # Stop at View more
+        # Stop before "View more"
         if "View more" in code:
 
             code = code.split(
@@ -181,7 +320,10 @@ def extract_solution():
                 1
             )[0]
 
-        # Remove line numbers
+        # ----------------------------------------------------
+        # REMOVE LINE NUMBERS
+        # ----------------------------------------------------
+
         lines = code.splitlines()
 
         cleaned_lines = []
@@ -200,14 +342,22 @@ def extract_solution():
             cleaned_lines
         ).strip()
 
-        # Create solutions directory
-        solution_dir = Path("solutions")
+        # ----------------------------------------------------
+        # CREATE SOLUTIONS DIRECTORY
+        # ----------------------------------------------------
+
+        solution_dir = Path(
+            "solutions"
+        )
 
         solution_dir.mkdir(
             exist_ok=True
         )
 
-        # Automatically create filename
+        # ----------------------------------------------------
+        # CREATE AUTOMATIC JAVA FILENAME
+        # ----------------------------------------------------
+
         filename = make_filename(
             problem_name
         )
@@ -216,33 +366,77 @@ def extract_solution():
             solution_dir / filename
         )
 
-        # Save solution
+        # ----------------------------------------------------
+        # SAVE JAVA SOLUTION
+        # ----------------------------------------------------
+
         output_file.write_text(
             code,
             encoding="utf-8"
         )
 
-        print("\n✅ Java solution extracted!")
+        print(
+            "\n✅ Java solution extracted!"
+        )
 
-        print("Problem:", problem_name)
+        print(
+            "Problem:",
+            problem_name
+        )
 
-        print("Saved to:")
+        print(
+            "Saved to:"
+        )
 
-        print(output_file)
+        print(
+            output_file
+        )
 
-        print("\n========== CODE ==========")
+        # ----------------------------------------------------
+        # DISPLAY CODE
+        # ----------------------------------------------------
+
+        print(
+            "\n========== CODE =========="
+        )
 
         print(code)
 
-        print("========== END CODE ==========")
+        print(
+            "========== END CODE =========="
+        )
+
+        # ----------------------------------------------------
+        # MARK SUBMISSION AS SYNCED
+        # ----------------------------------------------------
+
+        save_last_submission(
+            submission_id
+        )
+
+        print(
+            f"\n✅ Submission {submission_id} "
+            "marked as synced."
+        )
+
+        # ----------------------------------------------------
+        # CLOSE BROWSER CONNECTION
+        # ----------------------------------------------------
 
         submission_page.close()
         page.close()
         browser.close()
 
-        # Push to GitHub
+        # ----------------------------------------------------
+        # PUSH TO GITHUB
+        # ----------------------------------------------------
+
         push_to_github()
 
+
+# ============================================================
+# PROGRAM START
+# ============================================================
 
 if __name__ == "__main__":
 
